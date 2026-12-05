@@ -507,13 +507,17 @@ async function notifyTarget(row, cfg, fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const timestamp = cfg.target === 'ROG' ? String(Date.now()) : null;
     const response = await fetchImpl(cfg.receiverUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
         'X-Platform-Origin': 'PHARAOH',
-        'X-Platform-Signature': auth.signBody(body, cfg.target)
+        ...(timestamp ? { 'X-Platform-Timestamp': timestamp } : {}),
+        'X-Platform-Signature': timestamp
+          ? auth.signBodyWithTimestamp(body, timestamp)
+          : auth.signBody(body, cfg.target)
       },
       body: JSON.stringify(body),
       redirect: 'error',
