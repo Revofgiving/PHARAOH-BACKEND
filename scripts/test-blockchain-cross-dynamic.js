@@ -141,7 +141,9 @@ async function testOutboundProofAndNotification() {
   assert.equal(captured.body.importo_totale, 300);
   assert.equal(captured.body.num_ingressi, 150);
   assert.equal(captured.options.headers['X-Platform-Origin'], 'PHARAOH');
-  assert.equal(captured.options.headers['X-Platform-Signature'], auth.signBody(captured.body, 'ROG'));
+  const timestamp = captured.options.headers['X-Platform-Timestamp'];
+  assert.match(String(timestamp || ''), /^\d{13}$/);
+  assert.equal(captured.options.headers['X-Platform-Signature'], auth.signBodyWithTimestamp(captured.body, timestamp));
 }
 
 (async () => {

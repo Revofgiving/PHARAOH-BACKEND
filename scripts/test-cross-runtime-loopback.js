@@ -57,7 +57,15 @@ const deps={pg:{async getClient(){return client;}},provider,dispatcher,signer:{a
 function seed(key,wallet,purpose,amount){h.data.buckets.set(key,{bucket_key:key,wallet,purpose,balance_atomic:A.usdc(amount).toString(),metadata:{}});}
 async function receiver(req,res){try{
  calls.http++;let data='';for await(const chunk of req){data+=chunk;if(data.length>10000)throw Error('fixture size limit');}const body=JSON.parse(data),target=req.url==='/rog'?'ROG':'URANUS';
- assert.equal(req.headers['x-platform-origin'],'PHARAOH');assert.equal(req.headers['x-platform-signature'],auth.signBody(body,target));
+ assert.equal(req.headers['x-platform-origin'],'PHARAOH');
+ const timestamp=req.headers['x-platform-timestamp'];
+ if(target==='ROG'){
+  assert.match(String(timestamp||''),/^\d{13}$/);
+  assert.equal(req.headers['x-platform-signature'],auth.signBodyWithTimestamp(body,timestamp));
+ }else{
+  assert.equal(timestamp,undefined);
+  assert.equal(req.headers['x-platform-signature'],auth.signBody(body,target));
+ }
  assert.equal(body.wallet_origine,T);assert.equal(body.wallet_beneficiario,B);assert.equal(body.wallet_cassa,target==='ROG'?R:U);assert.equal(body.importo_totale,target==='ROG'?300:200);assert.equal(body.num_ingressi,target==='ROG'?150:10);
  // Deterministic peer MODEL, not the ROG/URANUS source. State keyed by event.
  const prior=remote.get(body.event_key);if(prior)assert.equal(prior.fingerprint,A.digest(body));
