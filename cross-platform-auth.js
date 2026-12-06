@@ -42,6 +42,13 @@ function signBody(body, platform) {
   return crypto.createHmac('sha256', secretFor(platform)).update(canonicalBody(body)).digest('hex');
 }
 
+// Temporal signature dedicated to PHARAOH -> ROG.
+function signBodyWithTimestamp(body, timestamp) {
+  const raw = String(timestamp || '').trim();
+  if (!/^\d{13}$/.test(raw)) throw makeError('Timestamp ROG non valido', 'CROSS_TIMESTAMP_INVALID');
+  return crypto.createHmac('sha256', secretFor('ROG')).update(`${raw}.${canonicalBody(body)}`).digest('hex');
+}
+
 function safeEqualHex(a, b) {
   if (!/^[a-fA-F0-9]{64}$/.test(String(a || '')) || !/^[a-fA-F0-9]{64}$/.test(String(b || ''))) return false;
   const x = Buffer.from(String(a).toLowerCase(), 'hex');
@@ -59,4 +66,4 @@ function verifyRequest(req, expectedOrigin) {
   return { origin: expected, signatureVerified: true };
 }
 
-module.exports = { signBody, verifyRequest, canonicalBody, _canonicalize: canonicalize, _secretFor: secretFor, _safeEqualHex: safeEqualHex };
+module.exports = { signBody, signBodyWithTimestamp, verifyRequest, canonicalBody, _canonicalize: canonicalize, _secretFor: secretFor, _safeEqualHex: safeEqualHex };
