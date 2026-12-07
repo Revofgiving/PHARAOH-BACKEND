@@ -1,7 +1,7 @@
 'use strict';
 
 const giftSessions = require('./gift-session-manager');
-const rogApi = require('./rog-donation-manager');
+const rogApi = require('./rog-community-manager');
 const rogDonation = require('./rog-donation-manager');
 
 const GIFT_ROG_MIN_AMOUNT_USDC = 2;
