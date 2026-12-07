@@ -2,6 +2,7 @@
 
 const giftSessions = require('./gift-session-manager');
 const rogGift = require('./rog-gift-manager');
+const smartboxProof = require('./smartbox-purchase-proof');
 const rogCommunity = require('./rog-community-manager');
 const verifier = require('./blockchain-verifier');
 const verifiedEntry = require('./verified-entry-manager');
@@ -26,6 +27,7 @@ async function createGift({ giftId = null, paymentWallet, beneficiaryWallet = nu
 
 async function getGift(giftId) { const row = await giftSessions.requireSession(giftId); return publicGift(row); }
 async function requireBoundRogIdentity(row) {
+  if (row.gift_code_hash) throw makeError('Usare il percorso Smartbox dedicato','GIFT_SMARTBOX_REQUIRED');
   if (!row.beneficiary_wallet) throw makeError('Beneficiario ROG non ancora verificato', 'GIFT_ROG_IDENTITY_REQUIRED');
   if (row.rog_amount_usdc == null) throw makeError('Importo ROG non ancora verificato', 'GIFT_ROG_IDENTITY_REQUIRED');
   return {
@@ -41,6 +43,7 @@ async function confirmRogPayment({ giftId, paymentWallet, rogUsdcTxHash }) {
     let row = giftSessions.assertActive(await giftSessions.requireSession(id, paymentWallet));
     const payer = String(row.payment_wallet).toLowerCase();
 
+    if (row.gift_code_hash) throw makeError('Usare il percorso Smartbox dedicato','GIFT_SMARTBOX_REQUIRED');
     // Il beneficiario viene scelto su ROG. PHARAOH lo legge e lo congela nella
     // sessione, senza richiedere che sia gia' registrato nella Community.
     if (!row.beneficiary_wallet || row.rog_amount_usdc == null) {
@@ -132,6 +135,7 @@ async function processRogGiftFulfillment(giftId) {
   const id = giftSessions.normalizeGiftId(giftId);
   return giftSessions.withGiftLock(id, async () => {
     let row = giftSessions.assertActive(await giftSessions.requireSession(id));
+    if (row.gift_code_hash) return { success:false,deferred:true,reason:'GIFT_SMARTBOX_REQUIRED' };
     if (!isAtLeast(row, 'ROG_REGISTERED') || !row.rog_register_tx_hash || !row.rog_donation_id) {
       return { success: false, deferred: true, reason: 'GIFT_ROG_REGISTRATION_NOT_AVAILABLE' };
     }
@@ -177,6 +181,7 @@ async function processPharaohPayment({ giftId, paymentWallet, pharaohTxHash, ben
   return giftSessions.withGiftLock(id, async () => {
     let row = giftSessions.assertActive(await giftSessions.requireSession(id, paymentWallet));
     const payer = String(row.payment_wallet).toLowerCase();
+    if (row.gift_code_hash) throw makeError('Usare il percorso Smartbox dedicato','GIFT_SMARTBOX_REQUIRED');
     if (!row.beneficiary_wallet || row.rog_amount_usdc == null) throw makeError('Identita ROG della Carta Regalo non ancora verificata', 'GIFT_ROG_IDENTITY_REQUIRED');
     const beneficiary = String(row.beneficiary_wallet).toLowerCase();
     const rogAmountUsdc = giftSessions.normalizeGiftAmount(row.rog_amount_usdc);
@@ -269,12 +274,13 @@ async function processPharaohPayment({ giftId, paymentWallet, pharaohTxHash, ben
 // ================================================================
 async function createSmartboxGift({ paymentWallet, giftMessage = null }) {
   const payer = giftSessions.normalizeWallet(paymentWallet, 'paymentWallet');
+  await rogGift.checkSmartboxReady();
   const code = giftSessions.generateGiftCode();
   const row = await giftSessions.createSession({ paymentWallet: payer, beneficiaryWallet: null, giftMessage });
   await giftSessions.setGiftCode({ giftId: row.gift_id, code });
   try { await rogGift.createSmartboxIntent({ giftId: row.gift_id, paymentWallet: payer, rogAmountUsdc: GIFT_ROG_AMOUNT_USDC, giftMessage }); }
   catch (error) { await giftSessions.recordError(row.gift_id, error); throw error; }
-  const current = await giftSessions.requireSession(row.gift_id, payer);
+  const current = await giftSessions.updateSession(row.gift_id,{rog_amount_usdc:GIFT_ROG_AMOUNT_USDC,last_error:null});
   const response = publicGift(current, { created: true, giftCode: code, purchaseTotalUsdc: 102 });
   response.gift.giftCode = code; // mostrato al regalante; nel DB resta solo SHA-256
   return response;
@@ -285,9 +291,11 @@ async function confirmSmartboxRogPayment({ giftId, paymentWallet, rogUsdcTxHash 
   return giftSessions.withGiftLock(id, async () => {
     let row = giftSessions.assertActive(await giftSessions.requireSession(id, paymentWallet));
     const payer = String(row.payment_wallet).toLowerCase();
+    if (!row.gift_code_hash || Number(row.rog_amount_usdc)!==2) throw makeError('Sessione Smartbox non pronta, nessun nuovo pagamento','GIFT_SMARTBOX_NOT_READY');
     if (row.beneficiary_wallet) throw makeError('Smartbox gia associata a un beneficiario', 'GIFT_ALREADY_ACTIVATED');
-    if (isAtLeast(row, 'ROG_PAYMENT_CONFIRMED')) return publicGift(row, { idempotent: true });
     const tx = giftSessions.normalizeHash(rogUsdcTxHash, 'rogUsdcTxHash');
+    if(row.rog_usdc_tx_hash && String(row.rog_usdc_tx_hash).toLowerCase()!==tx) throw makeError('Pagamento ROG differente','GIFT_PROOF_CONFLICT');
+    if (isAtLeast(row, 'ROG_PAYMENT_CONFIRMED')) return publicGift(row, { idempotent: true });
     const result = await rogGift.confirmSmartboxRogPayment({ giftId: id, paymentWallet: payer, rogAmountUsdc: 2, rogUsdcTxHash: tx });
     row = await giftSessions.recordRogPayment({ giftId: id, paymentWallet: payer, txHash: tx, transferProof: result.transferProof });
     return publicGift(row, { paymentConfirmed: true });
@@ -300,9 +308,19 @@ async function confirmSmartboxRogRegistration({ giftId, paymentWallet, rogRegist
     let row = giftSessions.assertActive(await giftSessions.requireSession(id, paymentWallet));
     const payer = String(row.payment_wallet).toLowerCase();
     if (!isAtLeast(row, 'ROG_PAYMENT_CONFIRMED') || !row.rog_usdc_tx_hash) throw makeError('Prima confermare i 2 USDC ROG', 'GIFT_ROG_PAYMENT_REQUIRED');
-    const result = await rogGift.confirmSmartboxRogRegistration({ giftId: id, paymentWallet: payer, rogAmountUsdc: 2, rogUsdcTxHash: row.rog_usdc_tx_hash, rogRegisterTxHash, rogDonationId });
-    row = await giftSessions.recordRogRegistration({ giftId: id, paymentWallet: payer, registerTxHash: rogRegisterTxHash, donationId: String(rogDonationId), registrationProof: result.registrationProof });
-    return publicGift(row, { rogRegistered: true });
+    if (!row.gift_code_hash || Number(row.rog_amount_usdc)!==2) throw makeError('Sessione Smartbox non pronta','GIFT_SMARTBOX_NOT_READY');
+    const registerTx=giftSessions.normalizeHash(rogRegisterTxHash,'rogRegisterTxHash'), donationId=String(rogDonationId);
+    if((row.rog_register_tx_hash && String(row.rog_register_tx_hash).toLowerCase()!==registerTx) || (row.rog_donation_id && String(row.rog_donation_id)!==donationId)) throw makeError('Registrazione ROG differente','GIFT_PROOF_CONFLICT');
+    if(isAtLeast(row,'ROG_REGISTERED')) {
+      smartboxProof.assertStored(row);
+      return publicGift(row,{rogRegistered:true,rogOnchainCompleted:true,idempotent:true});
+    }
+    try {
+      const result = await rogGift.confirmSmartboxRogRegistration({ giftId: id, paymentWallet: payer, rogAmountUsdc: 2, rogUsdcTxHash: row.rog_usdc_tx_hash, rogRegisterTxHash:registerTx, rogDonationId:donationId });
+      row = await giftSessions.recordRogRegistration({ giftId: id, paymentWallet: payer, registerTxHash:registerTx, donationId, registrationProof: result.registrationProof });
+      smartboxProof.assertStored(row);
+      return publicGift(row, { rogRegistered: true, rogOnchainCompleted:true });
+    } catch(e) { await giftSessions.recordError(id,e); throw e; }
   });
 }
 
@@ -312,14 +330,18 @@ async function confirmSmartboxPharaohPayment({ giftId, paymentWallet, pharaohTxH
     let row = giftSessions.assertActive(await giftSessions.requireSession(id, paymentWallet));
     const payer = String(row.payment_wallet).toLowerCase();
     if (!isAtLeast(row, 'ROG_REGISTERED') || !row.rog_donation_id || !row.rog_register_tx_hash) throw makeError('Prima completare la registrazione on-chain ROG del regalo', 'GIFT_ROG_REGISTRATION_REQUIRED');
+    smartboxProof.assertStored(row);
     if (row.beneficiary_wallet) throw makeError('Smartbox gia attivata', 'GIFT_ALREADY_ACTIVATED');
     const tx = giftSessions.normalizeHash(pharaohTxHash, 'pharaohTxHash');
+    if(row.pharaoh_tx_hash && String(row.pharaoh_tx_hash).toLowerCase()!==tx) throw makeError('Pagamento PHARAOH differente','GIFT_PROOF_CONFLICT');
     if (!isAtLeast(row, 'PHARAOH_VERIFIED')) {
       const check = await verifier.verificaDonazione({ txHash: tx, walletMittente: payer, importoMinimo: 100, maxPosizioni: 1 });
       if (check.numeroPosizioni !== 1 || Number(check.importoEffettivo) !== 100) throw makeError('Carta Regalo PHARAOH richiede esattamente 100 USDC', 'GIFT_PHARAOH_AMOUNT_INVALID');
       assertBlockchainOrder(row, check.proof);
+      smartboxProof.assertPharaohOrder(row,check.proof);
       row = await giftSessions.recordPharaohVerified({ giftId: id, paymentWallet: payer, txHash: check.txHash, amountUsdc: 100, proof: check.proof });
     }
+    smartboxProof.assertPharaohOrder(row,parseProofField(row.pharaoh_proof,'PHARAOH'));
     row = await giftSessions.markSmartboxPaid(id);
     let activationWindowSynced = false;
     try { await rogGift.setSmartboxActivationWindow({ giftId: id, expiresAt: row.activation_expires_at }); activationWindowSynced = true; }
@@ -360,7 +382,13 @@ async function completeSmartboxAssignment({ giftId, beneficiaryWallet, beneficia
       return publicGift(row, { idempotent: true, redeemed: true, result: row.position_result || null });
     }
     if (!['PAID_AWAITING_ACTIVATION','ACTIVATING','ROG_COMPLETED'].includes(row.status)) throw makeError('Carta Regalo non pronta per l attivazione', 'GIFT_NOT_READY_FOR_ACTIVATION');
-    if (mode === 'BENEFICIARY') {
+    const purchaseProof=smartboxProof.assertStored(row);
+    smartboxProof.assertPharaohOrder(row,parseProofField(row.pharaoh_proof,'PHARAOH'));
+    const alreadyBound=Boolean(row.beneficiary_wallet);
+    if(alreadyBound) {
+      if(String(row.beneficiary_wallet).toLowerCase()!==beneficiary || row.activation_source!==mode ||
+         !['ACTIVATING','ROG_COMPLETED'].includes(row.status) || !row.activated_at || !Number.isFinite(new Date(row.activated_at).getTime())) throw makeError('Carta Regalo gia riservata a un altro beneficiario','GIFT_ALREADY_REDEEMED');
+    } else if (mode === 'BENEFICIARY') {
       if (payer === beneficiary) throw makeError('Il regalante non puo riscattare anticipatamente la propria Carta Regalo', 'GIFT_SELF_REDEEM_BLOCKED');
       assertNotExpired(row);
       const community = await rogCommunity.getCommunityStatus(beneficiary);
@@ -375,15 +403,19 @@ async function completeSmartboxAssignment({ giftId, beneficiaryWallet, beneficia
     try { await rogGift.setSmartboxActivationWindow({ giftId: id, expiresAt: row.activation_expires_at }); }
     catch (error) { throw makeError('Sincronizzazione scadenza Carta Regalo con ROG non riuscita', 'GIFT_ROG_EXPIRY_SYNC_FAILED', true); }
 
-    row = await giftSessions.updateSession(id, {
-      status: 'ACTIVATING', beneficiary_wallet: beneficiary,
-      beneficiary_was_community_member: mode === 'BENEFICIARY' ? true : row.beneficiary_was_community_member,
-      beneficiary_community_checked_at: mode === 'BENEFICIARY' ? new Date().toISOString() : row.beneficiary_community_checked_at,
-      activated_at: row.activated_at || new Date().toISOString(), activation_source: mode,
-      expired_at: mode === 'PURCHASER_FALLBACK' ? (row.expired_at || new Date().toISOString()) : row.expired_at
-    });
-
-    const rogCompletion = await rogGift.activateSmartboxRog({ giftId: id, beneficiaryWallet: beneficiary, activationMode: mode });
+    if(!alreadyBound) {
+      const requestedAt=new Date();
+      const expiry=new Date(row.activation_expires_at).getTime();
+      if(!Number.isFinite(expiry) || (mode==='BENEFICIARY' && requestedAt.getTime()>=expiry) || (mode==='PURCHASER_FALLBACK' && requestedAt.getTime()<expiry)) throw makeError('Finestra attivazione non valida','GIFT_ACTIVATION_WINDOW_INVALID');
+      row = await giftSessions.updateSession(id, {
+        status: 'ACTIVATING', beneficiary_wallet: beneficiary,
+        beneficiary_was_community_member: mode === 'BENEFICIARY' ? true : row.beneficiary_was_community_member,
+        beneficiary_community_checked_at: mode === 'BENEFICIARY' ? requestedAt.toISOString() : row.beneficiary_community_checked_at,
+        activated_at: requestedAt.toISOString(), activation_source: mode,
+        expired_at: mode === 'PURCHASER_FALLBACK' ? requestedAt.toISOString() : row.expired_at
+      });
+    }
+    const rogCompletion = await rogGift.activateSmartboxRog({ giftId:id,beneficiaryWallet:beneficiary,activationMode:mode,requestedAt:new Date(row.activated_at).toISOString(),purchaseProof });
     row = await giftSessions.recordRogCompleted({ giftId: id, paymentWallet: payer, rogResult: rogCompletion, beneficiaryWasCommunityMember: mode === 'BENEFICIARY' ? true : null });
     const proof = parseProofField(row.pharaoh_proof, 'PHARAOH');
     if (!row.registry_confirmed_at || row.registry_session_id == null) {
@@ -411,7 +443,7 @@ async function redeemSmartboxGift({ giftCode, beneficiaryWallet, beneficiaryName
     if (String(found.beneficiary_wallet || '').toLowerCase() !== beneficiary) throw makeError('Carta Regalo gia utilizzata', 'GIFT_ALREADY_REDEEMED');
     return publicGift(found, { idempotent: true, redeemed: true, result: found.position_result || null });
   }
-  assertNotExpired(found);
+  if(!found.beneficiary_wallet) assertNotExpired(found);
   return completeSmartboxAssignment({ giftId: found.gift_id, beneficiaryWallet: beneficiary, beneficiaryName, activationSource: 'BENEFICIARY' });
 }
 
@@ -420,7 +452,9 @@ async function processExpiredSmartboxGifts(limit = 25) {
   const results = [];
   for (const row of rows) {
     try {
-      const result = await completeSmartboxAssignment({ giftId: row.gift_id, beneficiaryWallet: row.payment_wallet, beneficiaryName: null, activationSource: 'PURCHASER_FALLBACK' });
+      const result = row.beneficiary_wallet
+        ? await completeSmartboxAssignment({giftId:row.gift_id,beneficiaryWallet:row.beneficiary_wallet,beneficiaryName:null,activationSource:row.activation_source})
+        : await completeSmartboxAssignment({ giftId: row.gift_id, beneficiaryWallet: row.payment_wallet, beneficiaryName: null, activationSource: 'PURCHASER_FALLBACK' });
       results.push({ giftId: row.gift_id, success: true, result });
     } catch (error) {
       await giftSessions.recordError(row.gift_id, error);

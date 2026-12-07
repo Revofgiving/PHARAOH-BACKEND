@@ -51,7 +51,7 @@ async function verifyRogRegistration({ registerTxHash, wallet, amountUsdc, donat
   const amount = Number(amountUsdc); const { receipt, confirmations, config: cfg, provider: p } = await assertReceiptConfirmed(hash, dependencies);
   if (String(receipt.from || '').toLowerCase() !== donor) throw makeError('registerDonation ROG non firmata dal wallet atteso', 'ROG_REGISTER_SENDER_MISMATCH');
   const iface = new ethers.Interface(ROG_ABI); const expectedAmount = ethers.parseUnits(String(amount), 6); let eventProof = null;
-  for (const log of receipt.logs || []) { if (String(log.address || '').toLowerCase() !== cfg.contractAddress) continue; try { const parsed = iface.parseLog(log); if (!parsed || parsed.name !== 'DonationRegistered') continue; const eventId = BigInt(parsed.args.donationId.toString()); const eventDonor = String(parsed.args.donor).toLowerCase(); const eventAmount = BigInt(parsed.args.amount.toString()); if (eventId === BigInt(id) && eventDonor === donor && eventAmount === expectedAmount) { eventProof = { donationId: id, donor, amountBaseUnits: eventAmount.toString(), blockNumber: Number(receipt.blockNumber), confirmations }; break; } } catch (_) {} }
+  for (const log of receipt.logs || []) { if (String(log.address || '').toLowerCase() !== cfg.contractAddress) continue; try { const parsed = iface.parseLog(log); if (!parsed || parsed.name !== 'DonationRegistered') continue; const eventId = BigInt(parsed.args.donationId.toString()); const eventDonor = String(parsed.args.donor).toLowerCase(); const eventAmount = BigInt(parsed.args.amount.toString()); if (eventId === BigInt(id) && eventDonor === donor && eventAmount === expectedAmount) { eventProof = { donationId: id, donor, amountBaseUnits: eventAmount.toString(), blockNumber: Number(receipt.blockNumber), confirmations, expireTime: Number(parsed.args.expireTime) }; break; } } catch (_) {} }
   if (!eventProof) throw makeError('Evento DonationRegistered ROG non coerente con wallet/importo/donationId', 'ROG_REGISTER_EVENT_NOT_VERIFIED');
   const block = await (dependencies.provider || getProvider()).getBlock(receipt.blockNumber);
   eventProof.blockTimestamp = block?.timestamp == null ? null : Number(block.timestamp);
@@ -61,6 +61,35 @@ async function verifyRogRegistration({ registerTxHash, wallet, amountUsdc, donat
   // a getDonation(): il backend ROG usa la stessa prova receipt-backed.
   return { txHash: hash, ...eventProof, receiptVerified: true };
 }
+// Smartbox V2: independently prove the completion, not just the registration.
+async function verifyRogSmartboxCompletion({ completionTxHash, wallet, paymentTxHash, donationId, registrationProof }, dependencies = {}) {
+  const tx=normalizeHash(completionTxHash,'rogCompletionTxHash'), donor=normalizeWallet(wallet), payment=normalizeHash(paymentTxHash,'rogUsdcTxHash');
+  const id=String(donationId || '');
+  if(!/^[1-9]\d*$/.test(id)) throw makeError('donationId ROG non valido','ROG_DONATION_ID_INVALID');
+  const {receipt,confirmations,config:cfg,provider:p}=await assertReceiptConfirmed(tx,dependencies);
+  const iface=new ethers.Interface([
+    'event DonationCompleted(uint256 indexed donationId, address indexed donor, uint256 amount, uint256 tokensToMint, bytes32 externalTxHash)',
+    'event RGxTokenMinted(uint256 indexed tokenId, address indexed owner, uint256 donationId)'
+  ]);
+  let matches=0; const mints=[];
+  for(const log of receipt.logs || []){
+    if(String(log.address || '').toLowerCase()!==cfg.contractAddress) continue;
+    let e; try{e=iface.parseLog(log);}catch(_){continue;}
+    if(!e) continue;
+    if(e.name==='DonationCompleted' && String(e.args.donationId)===id){
+      if(String(e.args.donor).toLowerCase()!==donor || BigInt(e.args.amount)!==ethers.parseUnits('2',6) || BigInt(e.args.tokensToMint)!==1n || String(e.args.externalTxHash).toLowerCase()!==payment) throw makeError('Evento DonationCompleted ROG non coerente','GIFT_ROG_COMPLETION_EVENT_MISMATCH');
+      matches++;
+    }
+    if(e.name==='RGxTokenMinted' && String(e.args.donationId)===id) mints.push(e);
+  }
+  if(matches!==1 || (mints.length && (mints.length!==1 || String(mints[0].args.owner).toLowerCase()!==donor))) throw makeError('Completion ROG/RGx non verificati','GIFT_ROG_COMPLETION_EVENT_NOT_VERIFIED');
+  const block=await p.getBlock(receipt.blockNumber);
+  const ts=Number(block?.timestamp), expiry=Number(registrationProof?.expireTime);
+  if(!Number.isSafeInteger(ts) || ts<=0 || !Number.isSafeInteger(expiry) || expiry<=0 ||
+     Number(receipt.blockNumber)<Number(registrationProof?.blockNumber) || ts>=expiry) throw makeError('Completion ROG fuori dalla finestra di registrazione','GIFT_ROG_COMPLETION_DEADLINE_INVALID');
+  return {receiptVerified:true,completionTxHash:tx,completionBlockNumber:Number(receipt.blockNumber),completionBlockTimestamp:ts,confirmations};
+}
+
 async function finalizeRogDonation({ wallet, amountUsdc, usdcTxHash, registerTxHash, donationId }) {
   const donor = normalizeWallet(wallet);
   const paymentHash = normalizeHash(usdcTxHash, 'rogUsdcTxHash');
@@ -125,4 +154,4 @@ async function finalizeRogDonation({ wallet, amountUsdc, usdcTxHash, registerTxH
     readback
   };
 }
-module.exports = { ROG_ABI, getConfig, verifyRogUsdcTransfer, verifyRogRegistration, finalizeRogDonation, _assertReceiptConfirmed: assertReceiptConfirmed };
+module.exports = { ROG_ABI, getConfig, verifyRogUsdcTransfer, verifyRogRegistration, verifyRogSmartboxCompletion, finalizeRogDonation, _assertReceiptConfirmed: assertReceiptConfirmed };
