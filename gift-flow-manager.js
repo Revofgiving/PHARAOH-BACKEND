@@ -272,7 +272,8 @@ async function processPharaohPayment({ giftId, paymentWallet, pharaohTxHash, ben
 // ================================================================
 // CARTA REGALO SMARTBOX - 102 USDC prepagati, Community entro 3 mesi
 // ================================================================
-async function createSmartboxGift({ paymentWallet, giftMessage = null }) {
+async function createSmartboxGift({ paymentWallet, giftMessage = null, paymentProtocol }) {
+  if(paymentProtocol!=='PHARAOH_SMARTBOX_TAGGED_V1') throw makeError('Aggiornare il frontend prima di effettuare il pagamento','GIFT_CLIENT_UPDATE_REQUIRED');
   const payer = giftSessions.normalizeWallet(paymentWallet, 'paymentWallet');
   await rogGift.checkSmartboxReady();
   const code = giftSessions.generateGiftCode();
@@ -284,6 +285,20 @@ async function createSmartboxGift({ paymentWallet, giftMessage = null }) {
   const response = publicGift(current, { created: true, giftCode: code, purchaseTotalUsdc: 102 });
   response.gift.giftCode = code; // mostrato al regalante; nel DB resta solo SHA-256
   return response;
+}
+
+async function getSmartboxPaymentPlan({giftId,paymentWallet,phase}) {
+  const id=giftSessions.normalizeGiftId(giftId);
+  return giftSessions.withGiftLock(id,async()=>{
+    const row=giftSessions.assertActive(await giftSessions.requireSession(id,paymentWallet));
+    if(!row.gift_code_hash || Number(row.rog_amount_usdc)!==2 || row.beneficiary_wallet) throw makeError('Sessione non pronta','GIFT_SMARTBOX_NOT_READY');
+    if(phase==='ROG_TRANSFER') {
+      if(row.status!=='CREATED'||row.rog_usdc_tx_hash) throw makeError('Pagamento gia registrato o sessione non pronta','GIFT_PAYMENT_PLAN_UNAVAILABLE');
+    } else if(phase==='ROG_REGISTER') {
+      if(row.status!=='ROG_PAYMENT_CONFIRMED'||!row.rog_usdc_tx_hash||row.rog_register_tx_hash||row.rog_donation_id) throw makeError('Registrazione non disponibile','GIFT_REGISTER_PLAN_UNAVAILABLE');
+    } else throw makeError('Fase non valida','GIFT_PLAN_PHASE_INVALID');
+    return rogGift.getSmartboxPaymentPlan({giftId:id,paymentWallet:String(row.payment_wallet).toLowerCase(),phase,paymentHash:phase==='ROG_REGISTER'?row.rog_usdc_tx_hash:null});
+  });
 }
 
 async function confirmSmartboxRogPayment({ giftId, paymentWallet, rogUsdcTxHash }) {
@@ -476,4 +491,4 @@ function startSmartboxExpiryReconciler() {
 
 async function getCommunityAccess(wallet) { const beneficiary = giftSessions.normalizeWallet(wallet, 'wallet'); const status = await rogCommunity.getCommunityStatus(beneficiary); return { success: true, wallet: beneficiary, accessAllowed: status?.registered === true, communityRegistered: status?.registered === true }; }
 async function registerGiftCommunityAccess({ giftId, beneficiaryWallet }) { const row = await giftSessions.requireSession(giftId); const beneficiary = giftSessions.normalizeWallet(beneficiaryWallet, 'beneficiaryWallet'); if (!row.beneficiary_wallet || String(row.beneficiary_wallet).toLowerCase() !== beneficiary) throw makeError('Il wallet non e il beneficiario della Carta Regalo', 'GIFT_BENEFICIARY_MISMATCH'); const before = await rogCommunity.getCommunityStatus(beneficiary); if (before?.registered === true) return { success: true, wallet: beneficiary, accessAllowed: true, communityRegistered: true, idempotent: true }; const registered = await rogCommunity.registerCommunityWallet(beneficiary); if (registered?.registered !== true) throw makeError('Iscrizione Community ROG del beneficiario non verificata', 'GIFT_COMMUNITY_REGISTRATION_UNVERIFIED', true); const after = await rogCommunity.getCommunityStatus(beneficiary); if (after?.registered !== true) throw makeError('Read-back Community ROG del beneficiario non verificato', 'GIFT_COMMUNITY_REGISTRATION_UNVERIFIED', true); return { success: true, wallet: beneficiary, accessAllowed: true, communityRegistered: true }; }
-module.exports = { createSmartboxGift, confirmSmartboxRogPayment, confirmSmartboxRogRegistration, confirmSmartboxPharaohPayment, getSmartboxByCode, redeemSmartboxGift, processExpiredSmartboxGifts, startSmartboxExpiryReconciler, GIFT_ROG_AMOUNT_USDC, GIFT_PHARAOH_AMOUNT_USDC, createGift, getGift, confirmRogPayment, confirmRogRegistration, verifyExternalRogGift, processRogGiftFulfillment, processPharaohPayment, getCommunityAccess, registerGiftCommunityAccess, _publicGift: publicGift, _assertBlockchainOrder: assertBlockchainOrder, _makeError: makeError };
+module.exports = { getSmartboxPaymentPlan, createSmartboxGift, confirmSmartboxRogPayment, confirmSmartboxRogRegistration, confirmSmartboxPharaohPayment, getSmartboxByCode, redeemSmartboxGift, processExpiredSmartboxGifts, startSmartboxExpiryReconciler, GIFT_ROG_AMOUNT_USDC, GIFT_PHARAOH_AMOUNT_USDC, createGift, getGift, confirmRogPayment, confirmRogRegistration, verifyExternalRogGift, processRogGiftFulfillment, processPharaohPayment, getCommunityAccess, registerGiftCommunityAccess, _publicGift: publicGift, _assertBlockchainOrder: assertBlockchainOrder, _makeError: makeError };

@@ -4,6 +4,7 @@ const giftSessions = require('./gift-session-manager');
 const rogApi = require('./rog-community-manager');
 const rogDonation = require('./rog-donation-manager');
 const smartboxProof = require('./smartbox-purchase-proof');
+const tagged=require('./pharaoh-smartbox-tagged-proof.cjs');
 
 const GIFT_ROG_MIN_AMOUNT_USDC = 2;
 function makeError(message, code, retryable = false, payload = null) { const error = new Error(message); error.code = code; error.retryable = retryable; if (payload) error.payload = payload; return error; }
@@ -170,28 +171,39 @@ async function completeRogGift({ giftId, paymentWallet, beneficiaryWallet, rogAm
 
 async function checkSmartboxReady() {
   const r=await giftRogRequest('/api/gift/smartbox/readiness',{method:'GET',timeoutMs:10000,headers:internalGiftHeaders()});
-  if(r?.success!==true || r.protocol!==smartboxProof.KIND || r.enabled!==true) throw makeError('Acquisto Smartbox temporaneamente non disponibile','GIFT_SMARTBOX_UNAVAILABLE',true);
+  if(r?.success!==true || r.protocol!==smartboxProof.KIND || r.paymentProtocol!==tagged.PROTOCOL || r.enabled!==true) throw makeError('Acquisto Smartbox temporaneamente non disponibile','GIFT_SMARTBOX_UNAVAILABLE',true);
   return r;
 }
 async function createSmartboxIntent({ giftId, paymentWallet, rogAmountUsdc = 2, giftMessage = null }) {
   const id = giftSessions.normalizeGiftId(giftId);
   const payer = normalizeWallet(paymentWallet, 'paymentWallet');
   const amount = normalizeGiftAmount(rogAmountUsdc);
-  const response = await giftRogRequest('/api/gift/smartbox/create', { method: 'POST', timeoutMs: 10000, headers: internalGiftHeaders(), body: { giftId: id, donor: payer, amount, giftMessage: giftMessage || null } });
+  const response = await giftRogRequest('/api/gift/smartbox/create', { method: 'POST', timeoutMs: 10000, headers: internalGiftHeaders(), body: { giftId: id, donor: payer, amount, paymentProtocol:tagged.PROTOCOL, giftMessage: giftMessage || null } });
   if (response?.success !== true) throw makeError(response?.message || 'ROG ha rifiutato la Carta Regalo', response?.code || 'GIFT_ROG_CREATE_FAILED', false, response);
   const gift = response.gift;
-  if (response.protocol !== smartboxProof.KIND || !gift || giftSessions.normalizeGiftId(gift.giftId) !== id || normalizeWallet(gift.donorWallet, 'ROG donorWallet') !== payer || Number(gift.amountUSDC) !== amount) throw makeError('Read-back ROG Smartbox non coerente', 'GIFT_ROG_READBACK_MISMATCH');
+  if (response.protocol !== smartboxProof.KIND || !gift || gift.paymentProtocol!==tagged.PROTOCOL || giftSessions.normalizeGiftId(gift.giftId) !== id || normalizeWallet(gift.donorWallet, 'ROG donorWallet') !== payer || Number(gift.amountUSDC) !== amount) throw makeError('Read-back ROG Smartbox non coerente', 'GIFT_ROG_READBACK_MISMATCH');
   if (gift.beneficiaryWallet) throw makeError('ROG ha associato prematuramente un beneficiario', 'GIFT_ROG_PREMATURE_BENEFICIARY');
   return { success: true, payerPositions: Number(response.payerPositions || 0), gift };
 }
+function smartboxConfig(){ const c=rogDonation.getConfig(); return {chainId:c.chainId,token:c.usdcContractAddress,cassa:c.treasuryWallet,rog:c.contractAddress}; }
+async function getSmartboxPaymentPlan({giftId,paymentWallet,phase,paymentHash}){
+  const id=giftSessions.normalizeGiftId(giftId),payer=normalizeWallet(paymentWallet,'paymentWallet');
+  const r=await giftRogRequest('/api/gift/smartbox/'+encodeURIComponent(id)+'/plan',{method:'POST',timeoutMs:10000,headers:internalGiftHeaders(),body:{donor:payer,phase}});
+  if(r?.success!==true||r.paymentProtocol!==tagged.PROTOCOL||!r.plan)throw makeError('Piano pagamento ROG non verificato','GIFT_ROG_PLAN_INVALID',true);
+  const expected=tagged.makePlan({phase,giftId:id,payer,paymentHash,createdAtSec:r.plan.createdAtSec},smartboxConfig());
+  for(const key of ['chainId','phase','giftId','from','to','base','data','marker','value','createdAtSec','amountAtomic','recipient','eventAddress','eventTopic']) if(r.plan[key]!==expected[key])throw makeError('Piano pagamento ROG incoerente','GIFT_ROG_PLAN_MISMATCH');
+  return {success:true,paymentProtocol:tagged.PROTOCOL,plan:expected};
+}
+function assertProtocol(g){if(!g || !Object.hasOwn(g,'paymentProtocol') || (g.paymentProtocol!==null&&g.paymentProtocol!==tagged.PROTOCOL))throw makeError('Protocollo ROG non verificato','GIFT_ROG_PROTOCOL_INVALID');}
 async function confirmSmartboxRogPayment({ giftId, paymentWallet, rogAmountUsdc = 2, rogUsdcTxHash }) {
   const id = giftSessions.normalizeGiftId(giftId); const payer = normalizeWallet(paymentWallet, 'paymentWallet'); const amount = normalizeGiftAmount(rogAmountUsdc); const tx = giftSessions.normalizeHash(rogUsdcTxHash, 'rogUsdcTxHash');
   const transferProof = await rogDonation.verifyRogUsdcTransfer({ txHash: tx, wallet: payer, amountUsdc: amount });
   const response = await giftRogRequest(`/api/gift/smartbox/${encodeURIComponent(id)}/payment`, { method: 'POST', timeoutMs: 10000, headers: internalGiftHeaders(), body: { donor: payer, txHash: tx } });
   if (response?.success !== true) throw makeError(response?.message || 'ROG non ha confermato il pagamento Carta Regalo', response?.code || 'GIFT_ROG_PAYMENT_FAILED', false, response);
-  const g=response.gift;
+  const g=response.gift; assertProtocol(g);
   if(!g || g.giftId!==id || String(g.donorWallet).toLowerCase()!==payer || Number(g.amountUSDC)!==2 || String(g.paymentTxHash).toLowerCase()!==tx || g.beneficiaryWallet) throw makeError('Prova pagamento Smartbox ROG non coerente','GIFT_ROG_PAYMENT_READBACK_MISMATCH');
-  return { success: true, transferProof, gift: g };
+  const markerProof=g.paymentProtocol===tagged.PROTOCOL?await rogDonation.verifyRogTaggedPayment({giftId:id,wallet:payer,txHash:tx,createdAt:g.createdAt}):null;
+  return { success: true, transferProof:markerProof?{...transferProof,markerProof}:transferProof, gift: g };
 }
 async function confirmSmartboxRogRegistration({ giftId, paymentWallet, rogAmountUsdc = 2, rogUsdcTxHash, rogRegisterTxHash, rogDonationId }) {
   const id = giftSessions.normalizeGiftId(giftId); const payer = normalizeWallet(paymentWallet, 'paymentWallet'); const amount = normalizeGiftAmount(rogAmountUsdc);
@@ -201,12 +213,15 @@ async function confirmSmartboxRogRegistration({ giftId, paymentWallet, rogAmount
   const registrationProof = await rogDonation.verifyRogRegistration({ registerTxHash: registerTx, wallet: payer, amountUsdc: amount, donationId });
   const response = await giftRogRequest(`/api/gift/smartbox/${encodeURIComponent(id)}/register-payer`, { method:'POST', timeoutMs:30000, headers:internalGiftHeaders(), body:{donor:payer,donationId,registerTxHash:registerTx} });
   if(response?.success!==true || response.onchainCompleted!==true) throw makeError('Completamento blockchain ROG non ancora confermato','GIFT_ROG_COMPLETION_REQUIRED',true);
+  const g=response.gift; assertProtocol(g);
+  if(g.giftId!==id||String(g.donorWallet).toLowerCase()!==payer||Number(g.amountUSDC)!==2||String(g.paymentTxHash).toLowerCase()!==paymentTx||String(g.onchainDonationId)!==donationId||String(g.onchainRegisterTxHash).toLowerCase()!==registerTx)throw makeError('Registrazione Smartbox non coerente','GIFT_ROG_REGISTER_READBACK_MISMATCH');
+  const markerProof=g.paymentProtocol===tagged.PROTOCOL?await rogDonation.verifyRogTaggedRegistration({giftId:id,wallet:payer,paymentHash:paymentTx,registerTxHash:registerTx,donationId,createdAt:g.createdAt}):null;
   const expected={giftId:id,paymentWallet:payer,donationId,paymentTxHash:paymentTx,registerTxHash:registerTx};
   const upstream=smartboxProof.assertPurchaseProof(response.completionProof,expected);
   const independentlyVerified=await rogDonation.verifyRogSmartboxCompletion({completionTxHash:upstream.completionTxHash,wallet:payer,paymentTxHash:paymentTx,donationId,registrationProof});
   if(Number(independentlyVerified.completionBlockNumber)!==Number(upstream.completionBlockNumber)) throw makeError('Blocco completion ROG non coerente','GIFT_ROG_COMPLETION_BLOCK_MISMATCH',true);
   const verified=smartboxProof.assertPurchaseProof({...upstream,...independentlyVerified},expected,{receipt:true});
-  return {success:true,transferProof,registrationProof:{...registrationProof,smartboxCompletion:verified},gift:response.gift};
+  return {success:true,transferProof,registrationProof:{...registrationProof,...(markerProof?{markerProof}:{}),smartboxCompletion:verified},gift:response.gift};
 }
 async function setSmartboxActivationWindow({ giftId, expiresAt }) {
   const id = giftSessions.normalizeGiftId(giftId);
@@ -227,4 +242,4 @@ async function activateSmartboxRog({ giftId, beneficiaryWallet, activationMode =
   assertCompletionPositions(response, beneficiary, 2);
   return response;
 }
-module.exports = { GIFT_ROG_MIN_AMOUNT_USDC, normalizeGiftAmount, checkSmartboxReady, createSmartboxIntent, confirmSmartboxRogPayment, confirmSmartboxRogRegistration, setSmartboxActivationWindow, activateSmartboxRog, expectedGiftUnits, createGiftIntent, confirmRogPayment, confirmRogRegistration, completeRogGift, readGift, readGiftIdentity, assertGiftShape, _assertCompletionPositions: assertCompletionPositions, _makeError: makeError, _giftRogRequest: giftRogRequest };
+module.exports = { getSmartboxPaymentPlan, GIFT_ROG_MIN_AMOUNT_USDC, normalizeGiftAmount, checkSmartboxReady, createSmartboxIntent, confirmSmartboxRogPayment, confirmSmartboxRogRegistration, setSmartboxActivationWindow, activateSmartboxRog, expectedGiftUnits, createGiftIntent, confirmRogPayment, confirmRogRegistration, completeRogGift, readGift, readGiftIdentity, assertGiftShape, _assertCompletionPositions: assertCompletionPositions, _makeError: makeError, _giftRogRequest: giftRogRequest };

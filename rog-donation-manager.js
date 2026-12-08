@@ -61,6 +61,18 @@ async function verifyRogRegistration({ registerTxHash, wallet, amountUsdc, donat
   // a getDonation(): il backend ROG usa la stessa prova receipt-backed.
   return { txHash: hash, ...eventProof, receiptVerified: true };
 }
+// Independent marker verification; raw receipt adapter preserves canonical indexes across ethers versions.
+function taggedInput({giftId,wallet,createdAt,paymentHash},dependencies={}) {
+  const tagged=require('./pharaoh-smartbox-tagged-proof.cjs'),{rpcProvider}=require('./pharaoh-smartbox-rpc.cjs');
+  const c=dependencies.config||getConfig();
+  return {tagged,args:{provider:rpcProvider(dependencies.provider||getProvider()),row:{gift_id:giftId,gift_kind:tagged.KIND,payment_protocol:tagged.PROTOCOL,donor_wallet:normalizeWallet(wallet),amount_usdc:2,created_at:createdAt,tx_hash:paymentHash||null},config:{chainId:c.chainId,token:c.usdcContractAddress,cassa:c.treasuryWallet,rog:c.contractAddress},minConfirmations:c.minConfirmations}};
+}
+async function verifyRogTaggedPayment(input,dependencies={}) {
+  const {tagged,args}=taggedInput(input,dependencies);return tagged.verifyPayment({...args,txHash:input.txHash});
+}
+async function verifyRogTaggedRegistration(input,dependencies={}) {
+  const {tagged,args}=taggedInput(input,dependencies);return tagged.verifyRegistration({...args,registerTxHash:input.registerTxHash,donationId:input.donationId});
+}
 // Smartbox V2: independently prove the completion, not just the registration.
 async function verifyRogSmartboxCompletion({ completionTxHash, wallet, paymentTxHash, donationId, registrationProof }, dependencies = {}) {
   const tx=normalizeHash(completionTxHash,'rogCompletionTxHash'), donor=normalizeWallet(wallet), payment=normalizeHash(paymentTxHash,'rogUsdcTxHash');
@@ -154,4 +166,4 @@ async function finalizeRogDonation({ wallet, amountUsdc, usdcTxHash, registerTxH
     readback
   };
 }
-module.exports = { ROG_ABI, getConfig, verifyRogUsdcTransfer, verifyRogRegistration, verifyRogSmartboxCompletion, finalizeRogDonation, _assertReceiptConfirmed: assertReceiptConfirmed };
+module.exports = { verifyRogTaggedPayment, verifyRogTaggedRegistration, ROG_ABI, getConfig, verifyRogUsdcTransfer, verifyRogRegistration, verifyRogSmartboxCompletion, finalizeRogDonation, _assertReceiptConfirmed: assertReceiptConfirmed };

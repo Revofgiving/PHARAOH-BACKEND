@@ -976,12 +976,20 @@ app.post('/api/gift/smartbox/create', security.donationLimiter, async (req, res)
   try {
     const paymentWallet = security.validateWallet(req.body.paymentWallet || req.body.donor, 'paymentWallet');
     const giftMessage = security.sanitizeString(req.body.giftMessage, 500);
-    const result = await giftFlow.createSmartboxGift({ paymentWallet, giftMessage });
+    const result = await giftFlow.createSmartboxGift({ paymentWallet, giftMessage, paymentProtocol:req.body.paymentProtocol });
     res.status(201).json(result);
   } catch (e) {
     security.securityLog('GIFT_SMARTBOX_CREATE_ERROR', e.message, req.ip);
     res.status(security.httpStatusForError(e, 400)).json({ success: false, code: e.code || 'GIFT_SMARTBOX_CREATE_ERROR', retryable: e.retryable === true, error: security.sanitizeError(e) });
   }
+});
+
+app.post('/api/gift/smartbox/:giftId/rog/plan', security.donationLimiter, async (req,res) => {
+  try {
+    const paymentWallet=security.validateWallet(req.body.paymentWallet,'paymentWallet');
+    const result=await giftFlow.getSmartboxPaymentPlan({giftId:req.params.giftId,paymentWallet,phase:req.body.phase});
+    res.json(result);
+  } catch(e) { res.status(security.httpStatusForError(e,400)).json({success:false,code:e.code||'GIFT_SMARTBOX_PLAN_ERROR',retryable:e.retryable===true,error:security.sanitizeError(e)}); }
 });
 
 app.post('/api/gift/smartbox/:giftId/rog/payment', security.donationLimiter, async (req, res) => {
