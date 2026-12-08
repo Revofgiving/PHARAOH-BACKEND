@@ -404,7 +404,7 @@ async function completeSmartboxAssignment({ giftId, beneficiaryWallet, beneficia
       if(String(row.beneficiary_wallet).toLowerCase()!==beneficiary || row.activation_source!==mode ||
          !['ACTIVATING','ROG_COMPLETED'].includes(row.status) || !row.activated_at || !Number.isFinite(new Date(row.activated_at).getTime())) throw makeError('Carta Regalo gia riservata a un altro beneficiario','GIFT_ALREADY_REDEEMED');
     } else if (mode === 'BENEFICIARY') {
-      if (payer === beneficiary) throw makeError('Il regalante non puo riscattare anticipatamente la propria Carta Regalo', 'GIFT_SELF_REDEEM_BLOCKED');
+      // Smartbox: il regalante puo essere anche il beneficiario, con gli stessi controlli.
       assertNotExpired(row);
       const community = await rogCommunity.getCommunityStatus(beneficiary);
       if (community?.registered !== true) throw makeError('Il beneficiario deve registrare personalmente il proprio wallet nella Community ROG prima di attivare il regalo', 'GIFT_BENEFICIARY_COMMUNITY_REQUIRED');
