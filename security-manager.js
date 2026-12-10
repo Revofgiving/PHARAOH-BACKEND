@@ -71,6 +71,43 @@ const generalLimiter = rateLimit({
   }
 });
 
+// Limiti separati per le due consultazioni periodiche di sola lettura.
+// Nessuna esenzione illimitata: i contatori rimangono per IP.
+const donationStatusLimiter = rateLimit({
+  windowMs:          15 * 60 * 1000,
+  max:               180,
+  standardHeaders:   true,
+  legacyHeaders:     false,
+  message:           { success: false, error: 'Troppe richieste allo stato donazioni. Riprova tra qualche minuto.' },
+  handler: (req, res, _next, options) => {
+    securityLog('RATE_LIMIT_STATUS', 'Limite consultazione stato donazioni', req.ip);
+    res.status(429).json(options.message);
+  }
+});
+
+const healthLimiter = rateLimit({
+  windowMs:          15 * 60 * 1000,
+  max:               100,
+  standardHeaders:   true,
+  legacyHeaders:     false,
+  message:           { success: false, error: 'Limite controlli di salute raggiunto. Riprova tra qualche minuto.' },
+  handler: (req, res, _next, options) => {
+    securityLog('RATE_LIMIT_HEALTH', 'Limite healthcheck', req.ip);
+    res.status(429).json(options.message);
+  }
+});
+
+// Ogni richiesta passa per un solo contatore generale o dedicato.
+// Solo GET/HEAD sui due percorsi esatti sono separati; tutte le altre
+// richieste conservano il limite generale e gli eventuali limiti di route.
+function apiRateLimiter(req, res, next) {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (req.path === '/api/donazioni/stato') return donationStatusLimiter(req, res, next);
+    if (req.path === '/api/health') return healthLimiter(req, res, next);
+  }
+  return generalLimiter(req, res, next);
+}
+
 // Limite stretto per le donazioni: 10 richieste ogni 5 minuti per IP
 const donationLimiter = rateLimit({
   windowMs:          5 * 60 * 1000,  // 5 minuti
@@ -636,6 +673,7 @@ module.exports = {
   // Middleware
   helmetMiddleware,
   generalLimiter,
+  apiRateLimiter,
   donationLimiter,
   initLimiter,
   requestTimeout,

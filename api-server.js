@@ -69,14 +69,8 @@ app.use(security.helmetMiddleware);
 // 2. Timeout richieste configurabile (default 60 secondi; anti-Slowloris)
 app.use(security.requestTimeout(Number(process.env.REQUEST_TIMEOUT_MS || 60000)));
 
-// 3. Rate limiting generale
-app.use(security.generalLimiter);
-
-// 4. Body size limit: max 10kb per request (anti-payload-flood)
-app.use(express.json({ limit: '10kb' }));
-app.use(express.urlencoded({ extended: false, limit: '10kb' }));
-
-// 5. CORS configurato
+// 3. CORS prima del rate limiting: anche gli errori 429 devono essere leggibili.
+// Il preflight prosegue nel rate limiter: non creiamo un bypass per OPTIONS.
 const rawOrigins = process.env.CORS_ORIGIN || '*';
 const allowedOrigins = rawOrigins === '*'
   ? '*'
@@ -86,8 +80,23 @@ app.use(cors({
   origin:         allowedOrigins,
   methods:        ['GET', 'POST', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Admin-Key', 'X-Platform-Origin', 'X-Platform-Signature'],
-  credentials:    false
+  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'RateLimit-Policy', 'RateLimit'],
+  credentials:    false,
+  preflightContinue: true
 }));
+
+// 4. Rate limiting: contatori distinti per stato donazioni e healthcheck.
+app.use(security.apiRateLimiter);
+
+// 5. Body size limit: max 10kb per request (anti-payload-flood)
+app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ extended: false, limit: '10kb' }));
+
+// Conclude il preflight dopo le protezioni, come il CORS faceva prima.
+app.use((req, res, next) => {
+  if (req.method === 'OPTIONS') return res.status(204).set('Content-Length', '0').end();
+  next();
+});
 
 // 6. Request logger
 app.use((req, _res, next) => {
