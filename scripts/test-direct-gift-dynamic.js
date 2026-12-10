@@ -128,10 +128,28 @@ async function testGiftSmartboxRequiresBeneficiaryCommunity() {
     rog_usdc_tx_hash: ROG_TX,
     rog_register_tx_hash: `0x${'7'.repeat(64)}`,
     rog_donation_id: '99',
+    // Synthetic proof for the prepaid Smartbox; no RPC or real transfer.
+    gift_code_hash: 'a'.repeat(64),
     pharaoh_tx_hash: PHARAOH_TX,
     pharaoh_proof: { txHash: PHARAOH_TX, from: PAYER, amountUsdc: 100, blockNumber: 102 },
     activation_expires_at: future,
     position_result: null
+  };
+  const completedPurchaseProof = {
+    protocol: 'PHARAOH_SMARTBOX_V2',
+    giftId: row.gift_id,
+    paymentWallet: row.payment_wallet,
+    donationId: row.rog_donation_id,
+    paymentTxHash: row.rog_usdc_tx_hash,
+    registerTxHash: row.rog_register_tx_hash,
+    completionTxHash: '0x' + '8'.repeat(64),
+    completionBlockNumber: 101,
+    rgxOwnerWallet: row.payment_wallet,
+    rgxMinted: 1,
+    amountUSDC: 2,
+    receiptVerified: true,
+    confirmations: 2,
+    completionBlockTimestamp: 1100
   };
   Object.assign(giftSessionStub, {
     normalizeGiftId: x => x,
@@ -149,11 +167,34 @@ async function testGiftSmartboxRequiresBeneficiaryCommunity() {
     assert.equal(wallet, BENEFICIARY);
     return { success: true, registered: false };
   };
-  await assert.rejects(
-    () => giftFlow.redeemSmartboxGift({ giftCode: 'PHR-AAAA-BBBB-CCCC-DDDD', beneficiaryWallet: BENEFICIARY }),
-    err => err && err.code === 'GIFT_BENEFICIARY_COMMUNITY_REQUIRED'
-  );
+  const redeem = () => giftFlow.redeemSmartboxGift({
+    giftCode: 'PHR-AAAA-BBBB-CCCC-DDDD',
+    beneficiaryWallet: BENEFICIARY
+  });
+
+  // Preserve the real proof guard: without purchase evidence, the
+  // beneficiary Community check must not even be reached.
+  await assert.rejects(redeem, { code: 'GIFT_ROG_COMPLETION_REQUIRED' });
+  assert.equal(checked, false);
+
+  // The ROG receipt must be independently verified.
+  row.rog_registration_proof = {
+    smartboxCompletion: { ...completedPurchaseProof, receiptVerified: false }
+  };
+  await assert.rejects(redeem, { code: 'GIFT_ROG_COMPLETION_RECEIPT_REQUIRED' });
+  assert.equal(checked, false);
+
+  row.rog_registration_proof = { smartboxCompletion: completedPurchaseProof };
+  row.pharaoh_proof.blockNumber = 101;
+  await assert.rejects(redeem, { code: 'GIFT_PHARAOH_BEFORE_ROG_COMPLETION' });
+  assert.equal(checked, false);
+
+  // Valid synthetic payment evidence: now test the actual Community gate.
+  row.pharaoh_proof.blockNumber = 102;
+  await assert.rejects(redeem, { code: 'GIFT_BENEFICIARY_COMMUNITY_REQUIRED' });
   assert.equal(checked, true);
+  assert.equal(row.beneficiary_wallet, null);
+  assert.equal(row.status, 'PAID_AWAITING_ACTIVATION');
 }
 
 (async () => {
