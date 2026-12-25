@@ -1,0 +1,25 @@
+{
+  "type": "SECURITY_DEPENDENCY_OVERLAY",
+  "date": "2026-12-24",
+  "file": "package-lock.json",
+  "historicalBaselinePreserved": true,
+  "previousOverlay": "evidence/security-overlay-10oct-2026.json",
+  "previousOverlaySha256": "44db7b829595fc6ec7f2cec2afdf7abb767e4c5fc68d0a50c92f6aeb8ad0663a",
+  "historicalSha256": "2bdda87c8970482782bffadfa230c1407fd76693c88aabbd2c7e559c4d1aadc5",
+  "previousApprovedSha256": "3f5e5e8c98c4f696a4defe3f2c882b496b9c16b56da809b0ead7a6c639b37900",
+  "approvedSha256": "294e41ced4daaaa6492db49728eb8873731a06e28bda7e71f8bb9ff82aaf9e1e",
+  "packageSha256": "c15a584bc70a4089d00591938bbf274f6b970b2c5dfe60f769334e7e6ac0b153",
+  "auditFile": "evidence/security-audit-24dec-2026.json",
+  "auditSha256": "47a59326473915717fcee18d30a1a0b32c8e7cb8562a2145b1928181d85734af",
+  "auditResult": "0 vulnerabilities",
+  "resolved": {
+    "body-parser": "2.4.0",
+    "ethers": "6.18.0",
+    "ws": "8.23.1",
+    "multer": "2.5.0",
+    "ip-address": "10.7.8",
+    "qs": "6.17.2",
+    "content-type": "2.1.0"
+  },
+  "scope": "Dependency update; regression and deployment separately verified"
+}

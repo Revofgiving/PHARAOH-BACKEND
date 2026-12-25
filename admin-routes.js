@@ -122,8 +122,8 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // AUTH ADMIN
   // ===================================================================
-  app.get('/api/admin/auth/verify', security.requireAdminKey, (_req, res) => {
-    res.json({ success: true, authorized: true });
+  app.get('/api/admin/auth/verify', security.requireStaffOrSuperadmin, (req, res) => {
+    res.json({ success: true, authorized: true, role: req.adminRole });
   });
 
   // ===================================================================
@@ -171,7 +171,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // DASHBOARD
   // ===================================================================
-  app.get('/api/admin/dashboard', security.requireAdminKey, async (_req, res) => {
+  app.get('/api/admin/dashboard', security.requireStaffOrSuperadmin, async (_req, res) => {
     try {
       const [
         totPartecipanti,
@@ -271,7 +271,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // PARTECIPANTI
   // ===================================================================
-  app.get('/api/admin/partecipanti', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/partecipanti', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const { q, status, livello, kyc, dateFrom, dateTo } = req.query;
       const minPos = Number(req.query.minPosizioni || 0);
@@ -371,7 +371,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.get('/api/admin/partecipanti/:wallet', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/partecipanti/:wallet', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const wallet = security.validateWallet(req.params.wallet, 'wallet');
       const account = await pg.queryOne(`SELECT * FROM accounts WHERE wallet = $1`, [wallet]);
@@ -445,7 +445,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // POSIZIONI E TAVOLE
   // ===================================================================
-  app.get('/api/admin/posizioni-tavole', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/posizioni-tavole', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const { step, stato, mode } = req.query;
       const params = [];
@@ -497,7 +497,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.get('/api/admin/posizioni-tavole/:numero', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/posizioni-tavole/:numero', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const numero = security.validatePositiveInt(req.params.numero, 'numero');
       const sezione = String(req.query.sezione || 'PHARAOH').toUpperCase();
@@ -533,7 +533,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // DONI
   // ===================================================================
-  app.get('/api/admin/doni', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/doni', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const { wallet, stato, tipo, step, dateFrom, dateTo } = req.query;
       const minImporto = Number(req.query.minImporto || 0);
@@ -597,7 +597,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.get('/api/admin/doni/:id', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/doni/:id', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const rawId = String(req.params.id);
       if (rawId.startsWith('D-')) {
@@ -655,7 +655,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.get('/api/admin/testimonianze', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/testimonianze', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const { stato, q } = req.query;
       const params = [];
@@ -682,7 +682,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/testimonianze/:id/update', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/testimonianze/:id/update', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = security.validatePositiveInt(req.params.id, 'id');
       const stato = security.sanitizeString(req.body.stato, 30);
@@ -726,7 +726,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/testimonianze/:id/delete-image', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/testimonianze/:id/delete-image', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = security.validatePositiveInt(req.params.id, 'id');
       const row = await pg.queryOne(`
@@ -766,7 +766,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // COMUNICAZIONI
   // ===================================================================
-  app.get('/api/admin/comunicazioni', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/comunicazioni', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const stato = req.query.stato ? String(req.query.stato) : null;
       const rows = stato
@@ -778,7 +778,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/comunicazioni/upsert', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/comunicazioni/upsert', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = req.body.id ? Number(req.body.id) : null;
       const titolo = security.sanitizeString(req.body.titolo, 240);
@@ -819,7 +819,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/comunicazioni/:id/delete', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/comunicazioni/:id/delete', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = security.validatePositiveInt(req.params.id, 'id');
       await pg.query(`DELETE FROM comunicazioni WHERE id = $1`, [id]);
@@ -851,7 +851,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   app.post(
     '/api/admin/risorse/upload',
-    security.requireAdminKey,
+    security.requireStaffOrSuperadmin,
     uploadRisorsa.single('file'),
     async (req, res) => {
       try {
@@ -888,7 +888,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   );
 
-  app.get('/api/admin/risorse', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/risorse', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const categoria = req.query.categoria ? String(req.query.categoria) : null;
       const stato = req.query.stato ? String(req.query.stato) : null;
@@ -906,7 +906,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/risorse/upsert', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/risorse/upsert', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = req.body.id ? Number(req.body.id) : null;
       const titolo = security.sanitizeString(req.body.titolo, 240);
@@ -948,7 +948,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/risorse/:id/delete', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/risorse/:id/delete', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = security.validatePositiveInt(req.params.id, 'id');
       await pg.query(`DELETE FROM risorse WHERE id = $1`, [id]);
@@ -976,7 +976,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // EVENTI
   // ===================================================================
-  app.get('/api/admin/eventi', security.requireAdminKey, async (req, res) => {
+  app.get('/api/admin/eventi', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const tab = req.query.tab ? String(req.query.tab) : 'all';
       const params = [];
@@ -997,7 +997,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/eventi/upsert', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/eventi/upsert', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = req.body.id ? Number(req.body.id) : null;
       const titolo = security.sanitizeString(req.body.titolo, 240);
@@ -1037,7 +1037,7 @@ function registerAdminRoutes({ app, pg, security }) {
     }
   });
 
-  app.post('/api/admin/eventi/:id/delete', security.requireAdminKey, async (req, res) => {
+  app.post('/api/admin/eventi/:id/delete', security.requireStaffOrSuperadmin, async (req, res) => {
     try {
       const id = security.validatePositiveInt(req.params.id, 'id');
       await pg.query(`DELETE FROM eventi WHERE id = $1`, [id]);
@@ -1168,7 +1168,7 @@ function registerAdminRoutes({ app, pg, security }) {
   // ===================================================================
   // QUICK OPTIONS / META
   // ===================================================================
-  app.get('/api/admin/meta/options', security.requireAdminKey, (_req, res) => {
+  app.get('/api/admin/meta/options', security.requireStaffOrSuperadmin, (_req, res) => {
     res.json({
       success: true,
       categorieComunicazioni: ['Avviso', 'Aggiornamento', 'Importante', 'Benvenuto', 'Tecnico', 'Evento'],

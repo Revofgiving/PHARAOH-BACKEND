@@ -21,6 +21,7 @@
 const helmet    = require('helmet');
 const rateLimit = require('express-rate-limit');
 const crypto    = require('crypto');
+const adminRoleAuth = require('./admin-role-auth');
 
 // ============================================================
 // 1. HELMET — HTTP Security Headers
@@ -241,29 +242,14 @@ function safeSecretEqual(provided, expected) {
 // 5. ADMIN API KEY — protezione endpoint privilegiati
 // ============================================================
 
-/**
- * Middleware che richiede la chiave API di amministrazione.
- * La chiave deve essere passata nell'header: X-Admin-Key: <valore>
- * oppure come query param: ?admin_key=<valore> (solo in sviluppo)
- */
+/** Default deny STAFF: all existing privileged routes remain SUPERADMIN-only. */
 function requireAdminKey(req, res, next) {
-  const adminKey = process.env.ADMIN_API_KEY;
+  return adminRoleAuth.enforce(req, res, next, { allowStaff: false, securityLog });
+}
 
-  if (!adminKey) {
-    securityLog('ADMIN_NO_KEY_CONFIGURED', 'Tentativo accesso admin senza ADMIN_API_KEY configurata', req.ip);
-    return res.status(503).json({ success: false, error: 'Servizio amministrativo non configurato' });
-  }
-
-  const providedKey = req.headers['x-admin-key'] ||
-    (process.env.NODE_ENV !== 'production' ? req.query.admin_key : null);
-
-  if (!safeSecretEqual(providedKey, adminKey)) {
-    securityLog('ADMIN_UNAUTHORIZED', 'Tentativo accesso admin con chiave errata', req.ip);
-    return res.status(401).json({ success: false, error: 'Non autorizzato' });
-  }
-
-  req.adminAuthenticated = true;
-  next();
+/** Only explicitly reviewed read/content routes opt into STAFF access. */
+function requireStaffOrSuperadmin(req, res, next) {
+  return adminRoleAuth.enforce(req, res, next, { allowStaff: true, securityLog });
 }
 
 // ============================================================
@@ -327,6 +313,9 @@ function validateEnvironment() {
   const required = isProd ? REQUIRED_PROD_VARS : REQUIRED_DEV_VARS;
   const missing = required.filter(v => !process.env[v]);
   const warnings = [];
+  const staffError = adminRoleAuth.staffConfigError(process.env);
+  if (staffError) missing.push(staffError);
+  if (!process.env.STAFF_ADMIN_KEY_SHA256) warnings.push('STAFF-PHARAOH disabilitato: STAFF_ADMIN_KEY_SHA256 non configurato');
   const allowedEnvironments = new Set(['development', 'test', 'production']);
 
   if (!allowedEnvironments.has(runtimeEnv)) missing.push('NODE_ENV_DEVE_ESSERE_DEVELOPMENT_TEST_O_PRODUCTION');
@@ -573,6 +562,7 @@ function sanitizeLogDetail(detail) {
   let safe = String(detail || '').replace(/https?:\/\/[^\s]+/gi, '[URL_REDACTED]');
   const secretEnvNames = [
     'ADMIN_API_KEY',
+    'STAFF_ADMIN_KEY_SHA256',
     'PHARAOH_PAYOUT_PRIVATE_KEY',
     'TELEGRAM_BOT_TOKEN',
     'TWILIO_TOKEN',
@@ -678,6 +668,7 @@ module.exports = {
   initLimiter,
   requestTimeout,
   requireAdminKey,
+  requireStaffOrSuperadmin,
 
   // Validators
   validateWallet,

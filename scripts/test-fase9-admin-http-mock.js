@@ -49,10 +49,11 @@ function extract(name){
 // Use authenticated setup; no environment variables containing live secrets.
 process.env.NODE_ENV='production';
 process.env.ADMIN_API_KEY='FASE9_ONLY_LOCAL_KEY_NOT_VALID_IN_PRODUCTION';
-const context = vm.createContext({process,crypto,Buffer,securityLog:()=>{}});
-vm.runInContext([extract('safeSecretEqual'),extract('requireAdminKey')].join('\n'),context);
+delete process.env.STAFF_ADMIN_KEY_SHA256;
+const context = vm.createContext({process,crypto,Buffer,securityLog:()=>{},adminRoleAuth:require('../admin-role-auth')});
+vm.runInContext([extract('safeSecretEqual'),extract('requireAdminKey'),extract('requireStaffOrSuperadmin')].join('\n'),context);
 const requireAdminKey = context.requireAdminKey;
-try {registerAdminRoutes({app,pg:mockPg,security:{requireAdminKey,sanitizeString:x=>x,assertNoSecretSetting:()=>{},sanitizeError:e=>String(e)}}); }
+try {registerAdminRoutes({app,pg:mockPg,security:{requireAdminKey,requireStaffOrSuperadmin:context.requireStaffOrSuperadmin,sanitizeString:x=>x,assertNoSecretSetting:()=>{},sanitizeError:e=>String(e)}}); }
 finally { Module._load = originalLoad; }
 const paths = registrations.filter(x=> x.route.includes('/gas-reserve/'));
 const targetRoutes = ['/api/admin/gas-reserve/entries','/api/admin/gas-reserve/conversions/:id/events'];
@@ -67,7 +68,7 @@ const server = http.createServer(async(req,res)=>{
   const match = paths.find(x=> x.method===req.method.toLowerCase() && (x.route===url.pathname || (x.route.endsWith('/:id/events') && /^\/api\/admin\/gas-reserve\/conversions\/[^/]+\/events$/.test(url.pathname))));
   if(!match)return send(404,{error:'NOT_FOUND'});
   const result={req:{headers:req.headers,query:Object.fromEntries(url.searchParams),params:{id:url.pathname.split('/')[5] || ''}},
-    res:{status(s){this.code=s;return this;},json(obj){send(this.code||200,obj);return this;}}};
+    res:{setHeader(k,v){res.setHeader(k,v);},status(s){this.code=s;return this;},json(obj){send(this.code||200,obj);return this;}}};
   // Execute same middleware+handler in original order; errors fail closed.
   let i=0;
   const next=()=>{ const fn=match.handlers[i++]; if(fn)Promise.resolve(fn(result.req,result.res,next)).catch(e=>send(500,{error:e.message})); };

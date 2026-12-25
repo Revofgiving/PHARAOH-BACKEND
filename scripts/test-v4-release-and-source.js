@@ -34,6 +34,24 @@ const gate=require('../ops/v4-release-gate'),migrations=require('../ops/db-migra
  assert.equal(securityOverlay.file,'package-lock.json');
  assert.equal(securityOverlay.historicalBaselinePreserved,true);
  assert.equal(securityOverlay.auditResult,'0 vulnerabilities');
+ const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+ const overlay24Bytes=fs.readFileSync(path.join(root,'evidence/security-overlay-24dec-2026.json'));
+ const overlay24=JSON.parse(overlay24Bytes);
+ assert.equal(digest(overlay24Bytes),'6c1e0980c3d54a85ff92d9ecb733844bc141c7c366ecb79348e278a8c25f94ee');
+ assert.equal(overlay24.previousOverlay,'evidence/security-overlay-10oct-2026.json');
+ assert.equal(digest(fs.readFileSync(path.join(root,overlay24.previousOverlay))),overlay24.previousOverlaySha256);
+ assert.equal(overlay24.previousApprovedSha256,securityOverlay.approvedSha256);
+ assert.equal(overlay24.historicalSha256,securityOverlay.historicalSha256);
+ assert.equal(overlay24.approvedSha256,'294e41ced4daaaa6492db49728eb8873731a06e28bda7e71f8bb9ff82aaf9e1e');
+ assert.equal(digest(fs.readFileSync(path.join(root,'package.json'))),overlay24.packageSha256);
+ assert.equal(overlay24.auditFile,'evidence/security-audit-24dec-2026.json');
+ const audit24Bytes=fs.readFileSync(path.join(root,overlay24.auditFile));
+ assert.equal(digest(audit24Bytes),overlay24.auditSha256);
+ const audit24=JSON.parse(audit24Bytes);
+ assert.ok(!audit24.error);
+ assert.equal(audit24.metadata.vulnerabilities.total,0);
+ assert.equal(Object.keys(audit24.vulnerabilities).length,0);
+
  let securityOverlayVerified=0;
  for(const item of baseline.files){const p=path.join(root,item.file);assert.ok(fs.existsSync(p),'BASELINE_FILE_MISSING:'+item.file);
   if(item.file.startsWith('database/') && item.file!=='database/migration-plan.json') {
@@ -42,7 +60,7 @@ const gate=require('../ops/v4-release-gate'),migrations=require('../ops/db-migra
   if(item.file==='package-lock.json') {
    const currentSha=crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
    assert.equal(securityOverlay.historicalSha256,item.sha256,'SECURITY_OVERLAY_HISTORICAL_SHA_MISMATCH');
-   assert.equal(currentSha,securityOverlay.approvedSha256,'SECURITY_OVERLAY_APPROVED_SHA_MISMATCH');
+   assert.equal(currentSha,overlay24.approvedSha256,'SECURITY_OVERLAY_APPROVED_SHA_MISMATCH');
    securityOverlayVerified++;
   }
   if(item.file.startsWith('scripts/test-')) {
