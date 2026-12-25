@@ -3,13 +3,14 @@ const crypto = require('node:crypto');
 const SUPERADMIN = 'SUPERADMIN';
 const STAFF = 'STAFF-PHARAOH';
 const HEX64 = /^[a-f0-9]{64}$/;
+const STAFF_KEY = /^[A-Za-z0-9]{20}$/;
 const digest = value => crypto.createHash('sha256').update(value, 'utf8').digest();
 const equal = (a,b) => crypto.timingSafeEqual(a,b);
 
 function staffConfigError(env = process.env) {
   const value = env.STAFF_ADMIN_KEY_SHA256;
   if (!value) return null; // Optional until explicitly provisioned: STAFF denied.
-  if (typeof value !== 'string' || !HEX64.test(value)) return 'STAFF_ADMIN_KEY_SHA256_INVALID';
+  if (typeof value !== 'string' || value.length !== 64 || !HEX64.test(value)) return 'STAFF_ADMIN_KEY_SHA256_INVALID';
   if (env.ADMIN_API_KEY && equal(digest(env.ADMIN_API_KEY),Buffer.from(value,'hex')))
     return 'STAFF_ADMIN_KEY_MUST_DIFFER_FROM_SUPERADMIN';
   return null;
@@ -24,7 +25,7 @@ function authenticate(provided, env = process.env) {
   const superMatch = equal(supplied, digest(superKey));
   const staffHash = env.STAFF_ADMIN_KEY_SHA256;
   const validStaff = !!staffHash && !staffConfigError(env);
-  const staffMatch = validStaff && equal(supplied, Buffer.from(staffHash,'hex')) && HEX64.test(provided);
+  const staffMatch = validStaff && equal(supplied, Buffer.from(staffHash,'hex')) && provided.length === 20 && STAFF_KEY.test(provided);
   if (superMatch) return { status: 200, role: SUPERADMIN };
   if (staffMatch) return { status: 200, role: STAFF };
   return { status: 401 };

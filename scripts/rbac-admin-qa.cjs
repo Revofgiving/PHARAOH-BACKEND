@@ -10,7 +10,8 @@ const root = path.resolve(process.argv[2] || path.join(__dirname,'..'));
 // Test credentials are ephemeral and never printed. Never load .env or api-server.
 process.env.NODE_ENV='test';
 const superKey = crypto.randomBytes(32).toString('hex');
-const staffKey = crypto.randomBytes(32).toString('hex');
+const staffAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const staffKey = Array.from({length:20},()=>staffAlphabet[crypto.randomInt(staffAlphabet.length)]).join('');
 const digest = value=>crypto.createHash('sha256').update(value,'utf8').digest('hex');
 const staffHash = digest(staffKey);
 process.env.ADMIN_API_KEY = superKey;
@@ -88,6 +89,22 @@ test('credentials are independent, hash itself is not a credential, absent and m
  }
  assert.equal(auth.staffConfigError({ADMIN_API_KEY:superKey,STAFF_ADMIN_KEY_SHA256:digest(superKey)}),'STAFF_ADMIN_KEY_MUST_DIFFER_FROM_SUPERADMIN');
  assert.equal(auth.authenticate(staffKey,{STAFF_ADMIN_KEY_SHA256:staffHash}).status,503);
+});
+test('STAFF accepts exactly 20 case-sensitive ASCII alphanumeric characters; hash remains strict hex64',()=>{
+ const fixture='aB3dE5fG7hJ9kL2mN4pQ';
+ const envFor=key=>({ADMIN_API_KEY:superKey,STAFF_ADMIN_KEY_SHA256:digest(key)});
+ assert.equal(fixture.length,20);
+ assert.deepEqual(auth.authenticate(fixture,envFor(fixture)),{status:200,role:'STAFF-PHARAOH'});
+ assert.equal(auth.authenticate(fixture.toLowerCase(),envFor(fixture)).status,401);
+ for(const val of [fixture.slice(1),fixture+'A','a'.repeat(64),fixture.slice(1)+'!',fixture.slice(1)+'é',fixture+'\n',' '+fixture.slice(1),fixture.slice(1)+' ',fixture.slice(1)+'\t']){
+   assert.equal(auth.authenticate(val,envFor(val)).status,401,'invalid STAFF format accepted');
+ }
+ for(const val of [digest(fixture)+'\n',digest(fixture).toUpperCase(),digest(fixture).slice(1),fixture]){
+   assert.equal(auth.staffConfigError({ADMIN_API_KEY:superKey,STAFF_ADMIN_KEY_SHA256:val}),'STAFF_ADMIN_KEY_SHA256_INVALID');
+   assert.equal(auth.authenticate(fixture,{ADMIN_API_KEY:superKey,STAFF_ADMIN_KEY_SHA256:val}).status,401);
+ }
+ assert.equal(auth.authenticate(digest(fixture),envFor(fixture)).status,401);
+ assert.equal(auth.authenticate(superKey,envFor(fixture)).role,'SUPERADMIN');
 });
 test('each registered protected route has correct middleware, all roles and denied requests checked',()=>{
  let staffAllowed=0,staffDenied=0;
